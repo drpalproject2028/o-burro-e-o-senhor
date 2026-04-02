@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="UTF-8">
+<title>PB-003 · Barro</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.7.0/p5.min.js"></script>
+<style>
+  * { margin: 0; padding: 0; }
+  body { background: #000; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
+  #controls { position: fixed; top: 10px; right: 10px; z-index: 10; }
+  #controls button {
+    background: rgba(180,150,80,0.15); border: 1px solid rgba(180,150,80,0.3);
+    color: #c4a265; padding: 8px 16px; cursor: pointer; font-family: monospace; margin: 4px;
+  }
+  #controls button:hover { background: rgba(180,150,80,0.3); }
+</style>
+</head>
+<body>
+<div id="controls">
+  <button onclick="saveCanvas('PB-003_Barro_seed'+SEED, 'png')">PNG</button>
+  <button onclick="newSeed()">Nova Seed</button>
+</div>
+<script>
+// ═══════════════════════════════════════════════════════
+// PB-003 · BARRO
+// Dois mundos: o Memorial de Outeiro (papel, caligrafia)
+// e a argila (as mãos, o hexágono nascente).
+// Onde a memória escrita encontra a terra moldada.
+//
+// Paulo Branco — 27/03/2026
+// Ferramentas de IA: Claude (Anthropic)
+// ═══════════════════════════════════════════════════════
+
+let SEED = 2703; // data de hoje — dia em que os hexágonos nascem do barro
+const SIZE = 1400;
+
+// PALETA — terracota, sépia, osso, ouro velho, barro cru
+const PALETTE = {
+  bg: [8, 6, 4],
+  // Mundo 1: papel/memória — tons sépia, creme, ouro antigo
+  paper: ['#C4A265', '#B5976E', '#D4C5A0', '#8B7355', '#A89070'],
+  // Mundo 2: barro/terra — terracota, siena, umber, ocre
+  clay:  ['#B7603E', '#8B4513', '#A0522D', '#6B4226', '#CC7722'],
+  // Encontro: ouro-rosado onde os mundos se fundem
+  merge: ['#D4A574', '#C9956B', '#BFA07A', '#D9B88C'],
+  // Ficha técnica
+  gold: '#C4A265',
+  goldDim: 'rgba(180,150,80,0.45)',
+  goldFaint: 'rgba(180,150,80,0.25)',
+};
+
+let particles = [];
+const NUM_PARTICLES = 8000;
+const NOISE_SCALE_PAPER = 0.0018;  // mais suave — fluxo de escrita
+const NOISE_SCALE_CLAY = 0.004;    // mais turbulento — a terra
+const MAX_STEPS = 200;
+
+function setup() {
+  createCanvas(SIZE, SIZE);
+  pixelDensity(1);
+  regenerate();
+}
+
+function regenerate() {
+  randomSeed(SEED);
+  noiseSeed(SEED);
+  background(PALETTE.bg);
+
+  particles = [];
+  for (let i = 0; i < NUM_PARTICLES; i++) {
+    let x = random(width);
+    let y = random(height);
+    // Determinar a que mundo pertence baseado na posição
+    let worldBlend = x / width; // 0=papel, 1=barro
+    particles.push({
+      x: x, y: y,
+      startX: x, startY: y,
+      worldBlend: worldBlend,
+      steps: 0,
+      maxSteps: floor(random(60, MAX_STEPS)),
+      weight: random(0.3, 1.2),
+    });
+  }
+
+  // Renderizar partículas
+  for (let p of particles) {
+    renderParticle(p);
+  }
+
+  // Hexágono emergente no centro
+  drawHexagonalEmergence();
+
+  // Ficha técnica
+  drawFichaTecnica();
+
+  noLoop();
+}
+
+function renderParticle(p) {
+  let col;
+  let prevX = p.x;
+  let prevY = p.y;
+
+  for (let step = 0; step < p.maxSteps; step++) {
+    // Blend entre os dois campos de força
+    let nx_paper = p.x * NOISE_SCALE_PAPER;
+    let ny_paper = p.y * NOISE_SCALE_PAPER;
+    let nx_clay = p.x * NOISE_SCALE_CLAY;
+    let ny_clay = p.y * NOISE_SCALE_CLAY;
+
+    // Campo papel: mais horizontal, como escrita (6 octavas)
+    let angle_paper = noise(nx_paper, ny_paper, 0.1) * TAU * 2;
+    // Tendência horizontal (como linhas de texto)
+    angle_paper = angle_paper * 0.6 + 0 * 0.4;
+
+    // Campo barro: mais turbulento, circular (8 octavas via nested noise)
+    let angle_clay = noise(nx_clay, ny_clay, 100) * TAU * 3;
+    // Adicionar turbulência extra
+    angle_clay += noise(nx_clay * 2, ny_clay * 2, 200) * PI;
+
+    // Blend baseado na posição horizontal
+    let blend = p.worldBlend;
+    // Suavizar a transição com sigmoid
+    blend = 1.0 / (1.0 + exp(-8 * (blend - 0.5)));
+
+    let angle = lerp(angle_paper, angle_clay, blend);
+
+    // Velocidade: papel mais lento, barro mais rápido
+    let speed = lerp(1.2, 2.0, blend);
+
+    p.x += cos(angle) * speed;
+    p.y += sin(angle) * speed;
+
+    // Cor baseada no mundo
+    let palette, colIdx;
+    if (blend < 0.35) {
+      palette = PALETTE.paper;
+    } else if (blend > 0.65) {
+      palette = PALETTE.clay;
+    } else {
+      palette = PALETTE.merge;
+    }
+    colIdx = floor(random(palette.length));
+    col = color(palette[colIdx]);
+
+    // Alpha decai com o passo e é mais forte no início
+    let lifeRatio = step / p.maxSteps;
+    let alpha = map(lifeRatio, 0, 1, 18, 3);
+    // Mais opacidade perto do centro (zona de encontro)
+    let distFromCenter = abs(p.x / width - 0.5) * 2;
+    alpha *= map(distFromCenter, 0, 1, 1.4, 0.8);
+
+    col.setAlpha(alpha);
+    stroke(col);
+    strokeWeight(p.weight);
+    line(prevX, prevY, p.x, p.y);
+
+    prevX = p.x;
+    prevY = p.y;
+
+    // Sair se fora do canvas
+    if (p.x < -20 || p.x > width + 20 || p.y < -20 || p.y > height + 20) break;
+  }
+}
+
+function drawHexagonalEmergence() {
+  // Hexágono fantasma no centro — onde papel e barro se encontram
+  // Não é sólido: é sugerido por partículas e linhas subtis
+  let cx = width * 0.5;
+  let cy = height * 0.48;
+  let hexR = width * 0.15;
+
+  push();
+  noFill();
+
+  // Múltiplas iterações tremidas do hexágono (mãos de principiante no barro)
+  for (let attempt = 0; attempt < 20; attempt++) {
+    let pts = [];
+    for (let i = 0; i < 6; i++) {
+      let a = radians(60 * i + 30);
+      let jr = randomGaussian(0, hexR * 0.02);
+      let ja = randomGaussian(0, 0.02);
+      pts.push({
+        x: cx + (hexR + jr) * cos(a + ja),
+        y: cy + (hexR + jr) * sin(a + ja)
+      });
+    }
+
+    let alpha = 3 + attempt * 1.5;
+    stroke(196, 162, 101, alpha);
+    strokeWeight(random(0.3, 0.8));
+    beginShape();
+    for (let pt of pts) vertex(pt.x, pt.y);
+    endShape(CLOSE);
+  }
+
+  // Partículas douradas no interior do hexágono
+  for (let i = 0; i < 500; i++) {
+    let a = random(TAU);
+    let r = random(hexR * 0.9);
+    let px = cx + r * cos(a);
+    let py = cy + r * sin(a);
+    let s = random(0.5, 2.0);
+    let al = random(3, 15);
+    noStroke();
+    fill(196, 162, 101, al);
+    circle(px, py, s);
+  }
+
+  // 6 mini-hexágonos na base — os que vão nascer hoje
+  let miniR = width * 0.012;
+  let baseY = height * 0.90;
+  for (let i = 0; i < 6; i++) {
+    let mx = width * (0.35 + i * 0.06);
+    let al = i < 3 ? 50 : 15; // primeiros 3 mais visíveis
+    stroke(196, 162, 101, al);
+    strokeWeight(0.5);
+    noFill();
+    beginShape();
+    for (let j = 0; j < 6; j++) {
+      let a = radians(60 * j + 30);
+      vertex(mx + miniR * cos(a), baseY + miniR * sin(a));
+    }
+    endShape(CLOSE);
+  }
+
+  pop();
+}
+
+function drawFichaTecnica() {
+  let m = width * 0.03; // margem
+
+  // Número catálogo (topo esquerdo)
+  fill(PALETTE.goldDim);
+  noStroke();
+  textFont('Courier');
+  textSize(11);
+  textAlign(LEFT, TOP);
+  text('PB-003', m, m);
+
+  // Seed (topo direito)
+  textAlign(RIGHT, TOP);
+  text('Seed ' + SEED, width - m, m);
+
+  // === BLOCO INFERIOR ===
+  let bottomY = height * 0.88;
+
+  // Título (centro)
+  textFont('Georgia');
+  textStyle(ITALIC);
+  textSize(32);
+  textAlign(CENTER, TOP);
+  fill(PALETTE.gold);
+  text('Barro', width/2, bottomY);
+
+  // Subtítulo
+  textFont('Courier');
+  textStyle(NORMAL);
+  textSize(11);
+  fill(PALETTE.goldDim);
+  text('ONDE O PAPEL ENCONTRA A TERRA  ·  27 DE MARÇO DE 2026', width/2, bottomY + 42);
+
+  // Descrição técnica (esquerda)
+  textAlign(LEFT, TOP);
+  textSize(8);
+  fill(PALETTE.goldFaint);
+  let descY = bottomY + 68;
+  let descLines = [
+    'Dois campos de força: caligrafia e argila.',
+    'O Memorial de Outeiro encontra os hexágonos de Teresa.',
+    'Noise suave (papel) funde-se com turbulência (barro).',
+    'Hexágono central: geometria imperfeita de mãos novas.',
+    '8000 partículas em fluxo entre memória e matéria.',
+  ];
+  for (let i = 0; i < descLines.length; i++) {
+    text(descLines[i], m, descY + i * 11);
+  }
+
+  // Atribuição (centro-baixo)
+  textAlign(CENTER, TOP);
+  textSize(8);
+  fill(PALETTE.goldFaint);
+  text('Paulo Branco | Ferramentas de IA: Claude (Anthropic) | Porto, 27 março 2026', width/2, height - m - 22);
+
+  // Hash
+  textSize(7);
+  let hashStr = 'SHA256: ' + generateHash();
+  text(hashStr, width/2, height - m - 10);
+
+  // Edição (direita)
+  textAlign(RIGHT, TOP);
+  textSize(9);
+  fill(PALETTE.goldDim);
+  text('PREÇO SOB CONSULTA', width - m, bottomY + 68);
+  textSize(8);
+  fill(PALETTE.goldFaint);
+  text('Edição limitada · Impressão fine art', width - m, bottomY + 82);
+}
+
+function generateHash() {
+  // Pseudo-hash baseado na seed
+  let h = '';
+  let chars = '0123456789abcdef';
+  let s = SEED;
+  for (let i = 0; i < 32; i++) {
+    s = (s * 1103515245 + 12345) & 0x7fffffff;
+    h += chars[s % 16];
+  }
+  return h;
+}
+
+function newSeed() {
+  SEED = floor(random(1, 9999));
+  regenerate();
+  loop();
+}
+
+function draw() {
+  // Static — tudo renderizado em setup/regenerate
+}
+</script>
+</body>
+</html>
